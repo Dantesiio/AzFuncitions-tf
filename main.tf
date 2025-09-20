@@ -1,115 +1,66 @@
 terraform {
+  required_version = ">= 1.0.0"
   required_providers {
     azurerm = {
       source  = "hashicorp/azurerm"
-      version = "~>3.0"
+      version = "~> 3.0"
     }
   }
+
+  # Backend configuration is intentionally left as an example below.
+  # For production state locking and remote state, configure an Azure Storage
+  # backend and remove the comment block after creating the storage account.
+  # backend "azurerm" {
+  #   resource_group_name  = "rg-terraform-backend"
+  #   storage_account_name = "stterraformstate123"
+  #   container_name       = "tfstate"
+  #   key                  = "mi-vm-azure.terraform.tfstate"
+  # }
 }
 
 provider "azurerm" {
   features {}
 }
 
-# Grupo de recursos
+# Create a central resource group for this deployment.
 resource "azurerm_resource_group" "rg" {
-  name     = "rg-demo"
-  location = "East US"
+  name     = "${var.prefix}-rg"
+  location = var.location
+  tags     = var.tags
 }
 
-# Red virtual
-resource "azurerm_virtual_network" "vnet" {
-  name                = "vnet-demo"
-  address_space       = ["10.0.0.0/16"]
-  location            = azurerm_resource_group.rg.location
+# Network module: virtual network, subnet, public IP, NSG
+module "network" {
+  source              = "./modules/network"
+  prefix              = var.prefix
+  location            = var.location
   resource_group_name = azurerm_resource_group.rg.name
+  address_space       = var.address_space
+  subnet_prefix       = var.subnet_prefix
+  tags                = var.tags
 }
 
-# Subred
-resource "azurerm_subnet" "subnet" {
-  name                 = "subnet-demo"
-  resource_group_name  = azurerm_resource_group.rg.name
-  virtual_network_name = azurerm_virtual_network.vnet.name
-  address_prefixes     = ["10.0.1.0/24"]
-}
-
-# IP pública
-resource "azurerm_public_ip" "public_ip" {
-  name                = "public-ip-demo"
-  location            = azurerm_resource_group.rg.location
+# VM module: creates NIC and VM and associates to the subnet/public ip created in network
+module "vm" {
+  source              = "./modules/vm"
+  prefix              = var.prefix
+  location            = var.location
   resource_group_name = azurerm_resource_group.rg.name
-  allocation_method   = "Static"   # en Standard se recomienda Static
-  sku                 = "Standard"
+  subnet_id           = module.network.subnet_id
+  public_ip_id        = module.network.public_ip_id
+  nsg_id              = module.network.nsg_id
+  admin_username      = var.admin_username
+  ssh_public_key      = var.ssh_public_key
+  vm_size             = var.vm_size
+  tags                = var.tags
 }
 
-
-# Grupo de seguridad de red (NSG) para permitir SSH
-resource "azurerm_network_security_group" "nsg" {
-  name                = "nsg-demo"
-  location            = azurerm_resource_group.rg.location
-  resource_group_name = azurerm_resource_group.rg.name
-
-  security_rule {
-    name                       = "SSH"
-    priority                   = 1001
-    direction                  = "Inbound"
-    access                     = "Allow"
-    protocol                   = "Tcp"
-    source_port_range          = "*"
-    destination_port_range     = "22"
-    source_address_prefix      = "*"
-    destination_address_prefix = "*"
-  }
-}
-
-# Interfaz de red con IP pública y NSG
-resource "azurerm_network_interface" "nic" {
-  name                = "nic-demo"
-  location            = azurerm_resource_group.rg.location
-  resource_group_name = azurerm_resource_group.rg.name
-
-  ip_configuration {
-    name                          = "internal"
-    subnet_id                     = azurerm_subnet.subnet.id
-    private_ip_address_allocation = "Dynamic"
-    public_ip_address_id          = azurerm_public_ip.public_ip.id
-  }
-}
-
-# Asociar la NIC al NSG
-resource "azurerm_network_interface_security_group_association" "nic_nsg" {
-  network_interface_id      = azurerm_network_interface.nic.id
-  network_security_group_id = azurerm_network_security_group.nsg.id
-}
-
-# Máquina virtual Linux
-resource "azurerm_linux_virtual_machine" "vm" {
-  name                  = "vm-demo"
-  location              = azurerm_resource_group.rg.location
-  resource_group_name   = azurerm_resource_group.rg.name
-  size                  = "Standard_B1s"
-  admin_username        = var.admin_username
-  admin_password        = var.admin_password
-  disable_password_authentication = false
-
-  network_interface_ids = [
-    azurerm_network_interface.nic.id,
-  ]
-
-  os_disk {
-    caching              = "ReadWrite"
-    storage_account_type = "Standard_LRS"
-  }
-
-  source_image_reference {
-    publisher = "Canonical"
-    offer     = "0001-com-ubuntu-server-focal"
-    sku       = "20_04-lts"
-    version   = "latest"
-  }
-}
-
-# Mostrar la IP pública como output
 output "public_ip" {
-  value = azurerm_public_ip.public_ip.ip_address
+  description = "Public IP address of the VM"
+  value       = module.network.public_ip_address
+}
+
+output "vm_id" {
+  description = "ID of the Azure VM"
+  value       = module.vm.vm_id
 }

@@ -1,0 +1,10 @@
+# Ejemplo de valores para terraform.tfvars
+prefix = "mi-vm"
+location = "eastus"
+tags = {
+  environment = "dev"
+}
+
+# Proporciona la clave pública SSH (recomendado) o un admin_password para pruebas.
+# ssh_public_key = "ssh-rsa AAAA..."
+admin_password = ""
